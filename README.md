@@ -8,7 +8,7 @@ In Xcode choose File → Add Package Dependencies and enter `https://github.com/
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/kizunasync/kizunasync-swift", exact: "0.2.7-turso.1"),
+  .package(url: "https://github.com/kizunasync/kizunasync-swift", exact: "0.2.7-turso.2"),
 ],
 targets: [
   .target(

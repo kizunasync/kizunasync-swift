@@ -14,8 +14,8 @@ let package = Package(
   targets: [
     .binaryTarget(
       name: "KizunaSyncFfiRust",
-      url: "https://github.com/kizunasync/kizunasync/releases/download/v0.2.7-turso.1/KizunaSyncFfi.xcframework.zip",
-      checksum: "cd449715bd60cd2dacebb7df1967e0e092c4580df6ddd0070045fe31664e7442"
+      url: "https://github.com/kizunasync/kizunasync/releases/download/v0.2.7-turso.2/KizunaSyncFfi.xcframework.zip",
+      checksum: "17940c8064c033f13baab969da5ea60fd7b90c9a7b6e192741a27fcc9ca46965"
     ),
     .target(
       name: "KizunaSyncFfi",
