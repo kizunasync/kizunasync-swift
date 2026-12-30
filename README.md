@@ -8,7 +8,7 @@ In Xcode choose File → Add Package Dependencies and enter `https://github.com/
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/kizunasync/kizunasync-swift", exact: "0.3.0-alpha.1"),
+  .package(url: "https://github.com/kizunasync/kizunasync-swift", exact: "1.0.0-rc.1"),
 ],
 targets: [
   .target(

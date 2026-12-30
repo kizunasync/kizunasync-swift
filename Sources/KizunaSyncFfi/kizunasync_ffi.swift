@@ -1299,12 +1299,14 @@ public protocol KizunaSyncEngineProtocol: AnyObject, Sendable {
     func unwatch(watchId: UInt64) throws 
     
     /**
-     * Delete the Storage object, the sandbox file and the row of every
-     * orphaned attachment, and the cached bytes of every evicted one without
-     * asking Storage. A removal Storage refuses with 401 or 403, or one still
-     * failing once the attachment budget is spent, leaves its row evicted.
-     * Does nothing without a session or on a soft-blocked store, and waits
-     * for a `sync` in flight.
+     * Ask the project about the Storage object of every orphaned attachment,
+     * and delete each object it allows with its sandbox file and its row. An
+     * object the project keeps leaves its row evicted, and one it cannot
+     * answer for stays orphaned until a later call. A question or a removal
+     * refused with 401 or 403, or one still failing once the attachment budget
+     * is spent, leaves its row evicted too. The cached bytes of every evicted
+     * attachment are deleted without asking. Does nothing without a session or
+     * on a soft-blocked store, and waits for a `sync` in flight.
      *
      * # Errors
      *
@@ -1887,12 +1889,14 @@ open func unwatch(watchId: UInt64)throws   {try rustCallWithError(FfiConverterTy
 }
     
     /**
-     * Delete the Storage object, the sandbox file and the row of every
-     * orphaned attachment, and the cached bytes of every evicted one without
-     * asking Storage. A removal Storage refuses with 401 or 403, or one still
-     * failing once the attachment budget is spent, leaves its row evicted.
-     * Does nothing without a session or on a soft-blocked store, and waits
-     * for a `sync` in flight.
+     * Ask the project about the Storage object of every orphaned attachment,
+     * and delete each object it allows with its sandbox file and its row. An
+     * object the project keeps leaves its row evicted, and one it cannot
+     * answer for stays orphaned until a later call. A question or a removal
+     * refused with 401 or 403, or one still failing once the attachment budget
+     * is spent, leaves its row evicted too. The cached bytes of every evicted
+     * attachment are deleted without asking. Does nothing without a session or
+     * on a soft-blocked store, and waits for a `sync` in flight.
      *
      * # Errors
      *
@@ -2322,6 +2326,11 @@ public struct FfiRejection: Equatable, Hashable {
      * `true` once the host dismissed it.
      */
     public var dismissed: Bool
+    /**
+     * The submitted values as a JSON object, or an empty string after
+     * dismissal or when the journal has no saved copy.
+     */
+    public var columnsJson: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2353,7 +2362,11 @@ public struct FfiRejection: Equatable, Hashable {
          */at: Int64, 
         /**
          * `true` once the host dismissed it.
-         */dismissed: Bool) {
+         */dismissed: Bool, 
+        /**
+         * The submitted values as a JSON object, or an empty string after
+         * dismissal or when the journal has no saved copy.
+         */columnsJson: String = "") {
         self.mutationId = mutationId
         self.table = table
         self.pk = pk
@@ -2363,6 +2376,7 @@ public struct FfiRejection: Equatable, Hashable {
         self.serverRowJson = serverRowJson
         self.at = at
         self.dismissed = dismissed
+        self.columnsJson = columnsJson
     }
 
     
@@ -2389,7 +2403,8 @@ public struct FfiConverterTypeFfiRejection: FfiConverterRustBuffer {
                 changedColumns: FfiConverterSequenceString.read(from: &buf), 
                 serverRowJson: FfiConverterString.read(from: &buf), 
                 at: FfiConverterInt64.read(from: &buf), 
-                dismissed: FfiConverterBool.read(from: &buf)
+                dismissed: FfiConverterBool.read(from: &buf), 
+                columnsJson: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2403,6 +2418,7 @@ public struct FfiConverterTypeFfiRejection: FfiConverterRustBuffer {
         FfiConverterString.write(value.serverRowJson, into: &buf)
         FfiConverterInt64.write(value.at, into: &buf)
         FfiConverterBool.write(value.dismissed, into: &buf)
+        FfiConverterString.write(value.columnsJson, into: &buf)
     }
 }
 
@@ -2433,7 +2449,11 @@ public enum FfiEngineEvent: Equatable, Hashable {
     /**
      * The local store changed; re-read what is on screen.
      */
-    case localChanged
+    case localChanged(
+        /**
+         * The tables whose rows may have changed, in name order. `None` when every table may have, as after a reset.
+         */tables: [String]?
+    )
     /**
      * The server refused one mutation, which is now in the journal.
      */
@@ -2512,6 +2532,20 @@ public enum FfiEngineEvent: Equatable, Hashable {
          * The conflict rule that decided it.
          */conflictMode: String
     )
+    /**
+     * A reply carried a value this client cannot read; the rest of it applied.
+     */
+    case rowUnreadable(
+        /**
+         * The row's table.
+         */table: String, 
+        /**
+         * The row's primary key.
+         */pk: String, 
+        /**
+         * What the parser answered.
+         */reason: String
+    )
 
 
 
@@ -2533,7 +2567,8 @@ public struct FfiConverterTypeFfiEngineEvent: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .localChanged
+        case 1: return .localChanged(tables: try FfiConverterOptionSequenceString.read(from: &buf)
+        )
         
         case 2: return .mutationRejected(mutationId: try FfiConverterString.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
         )
@@ -2555,6 +2590,9 @@ public struct FfiConverterTypeFfiEngineEvent: FfiConverterRustBuffer {
         case 8: return .columnOverwritten(table: try FfiConverterString.read(from: &buf), pk: try FfiConverterString.read(from: &buf), column: try FfiConverterString.read(from: &buf), loserValueJson: try FfiConverterString.read(from: &buf), winnerMutationId: try FfiConverterString.read(from: &buf), conflictMode: try FfiConverterString.read(from: &buf)
         )
         
+        case 9: return .rowUnreadable(table: try FfiConverterString.read(from: &buf), pk: try FfiConverterString.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -2563,9 +2601,10 @@ public struct FfiConverterTypeFfiEngineEvent: FfiConverterRustBuffer {
         switch value {
         
         
-        case .localChanged:
+        case let .localChanged(tables):
             writeInt(&buf, Int32(1))
-        
+            FfiConverterOptionSequenceString.write(tables, into: &buf)
+            
         
         case let .mutationRejected(mutationId,reason):
             writeInt(&buf, Int32(2))
@@ -2607,6 +2646,13 @@ public struct FfiConverterTypeFfiEngineEvent: FfiConverterRustBuffer {
             FfiConverterString.write(loserValueJson, into: &buf)
             FfiConverterString.write(winnerMutationId, into: &buf)
             FfiConverterString.write(conflictMode, into: &buf)
+            
+        
+        case let .rowUnreadable(table,pk,reason):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(table, into: &buf)
+            FfiConverterString.write(pk, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         }
     }
@@ -2761,6 +2807,30 @@ fileprivate struct FfiConverterOptionTypeFfiAttachmentStatus: FfiConverterRustBu
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeFfiAttachmentStatus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceString.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2957,7 +3027,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_kizunasync_ffi_checksum_method_kizunasyncengine_unwatch() != 40869) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_kizunasync_ffi_checksum_method_kizunasyncengine_vacuum() != 20890) {
+    if (uniffi_kizunasync_ffi_checksum_method_kizunasyncengine_vacuum() != 40693) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_kizunasync_ffi_checksum_method_kizunasyncengine_watch() != 24601) {
